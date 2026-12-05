@@ -30,10 +30,10 @@ const PAGE = {
 
 // ─── Term 1 / Term 2 columns (9 total = 535) ───
 const TERM_COLUMNS = {
-  subject: 94,
-  eval1: 15,
+  subject: 86,
+  eval1: 19,
   competency1: 162,
-  eval2: 15,
+  eval2: 19,
   competency2: 159,
   average: 18,
   coefficient: 17,
@@ -47,10 +47,10 @@ const TERM_COLUMNS = {
 
 // ─── Term 3 / Final columns (10 total = 535) ───
 const FINAL_COLUMNS = {
-  subject: 82,
-  eval1: 15,
+  subject: 74,
+  eval1: 19,
   competency1: 154,
-  eval2: 15,
+  eval2: 19,
   competency2: 151,
   average: 18,
   coefficient: 17,

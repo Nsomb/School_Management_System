@@ -1,7 +1,12 @@
 // frontend/src/api/AuthService.ts
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+// Strip trailing `/api` so that:
+//   /admin/login          → http://localhost:5000/admin/login
+//   /api/teachers/login   → http://localhost:5000/api/teachers/login
+// (backend mounts admin auth at /admin, not /api/admin)
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000')
+  .replace(/\/api\/?$/, '');
 
 export interface UserDetails {
   id: number;

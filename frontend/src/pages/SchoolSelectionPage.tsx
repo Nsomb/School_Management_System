@@ -14,7 +14,10 @@ import {
 import axios from 'axios';
 import { BRANDING } from '../config/branding';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+// Strip trailing `/api` so that `${API_BASE_URL}/api/schools/public`
+// resolves to http://localhost:5000/api/schools/public (not /api/api/...)
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000')
+  .replace(/\/api\/?$/, '');
 
 interface School {
   id: number;

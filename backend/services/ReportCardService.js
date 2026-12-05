@@ -65,7 +65,9 @@ const fetchTermSubjectAverages = async (studentId, evaluationTypes, schoolId) =>
     let avg = null;
     if (!row.is_exempt) {
       const scores = [row.eval1, row.eval2].filter((s) => s !== null && s !== undefined);
-      if (scores.length > 0) avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+      if (scores.length > 0) {
+        avg = scores.reduce((sum, score) => sum + Number(score), 0) / scores.length;
+      }
     }
     map[row.subject_id] = avg;
   });
@@ -111,14 +113,18 @@ const buildReportData = async (studentId, className, term, schoolId) => {
 
   // ─── Current term subject processing ───
   let processedSubjects = subjects.map(subj => {
-    const marks = marksMap[subj.id] || { eval1: null, eval2: null, is_exempt: true };
+    const marks = marksMap[subj.id] || {
+      eval1: null,
+      eval2: null,
+      is_exempt: false
+    };
     const isExempt = marks.is_exempt;
     let avg = null, total = null;
 
     if (!isExempt) {
       const scores = [marks.eval1, marks.eval2].filter(s => s !== null && s !== undefined);
       if (scores.length > 0) {
-        avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+        avg = scores.reduce((sum, score) => sum + Number(score), 0) / scores.length;
         total = avg * subj.coefficient;
       }
     }
@@ -188,29 +194,61 @@ const buildReportData = async (studentId, className, term, schoolId) => {
 
   // ─── TERM RANKING ───
   const allStudents = await ReportCardModel.getStudentsByClass(className, schoolId);
-  const classAveragesRaw = await ReportCardModel.getClassAverages(className, evaluationTypes, schoolId);
-  const avgMap = {};
-  classAveragesRaw.forEach(s => { avgMap[s.studentId] = typeof s.average === 'number' ? s.average : 0; });
+  const classAveragesRaw = await ReportCardModel.getClassAverages(
+    className,
+    evaluationTypes,
+    schoolId
+  );
 
-  const completeAverages = allStudents.map(s => ({ studentId: s.id, average: avgMap[s.id] ?? 0 }));
-  completeAverages.sort((a, b) => {
-    const aAvg = Number(parseFloat(a.average || 0).toFixed(4));
-    const bAvg = Number(parseFloat(b.average || 0).toFixed(4));
-    return bAvg - aAvg;
+  const avgMap = {};
+  classAveragesRaw.forEach(s => {
+    const value = Number(s.average);
+    avgMap[String(s.studentId)] =
+      s.average !== null && Number.isFinite(value) ? value : null;
   });
 
+  const completeAverages = allStudents.map(s => ({
+    studentId: s.id,
+    average: avgMap[String(s.id)] ?? null
+  }));
+
+  // Only students with calculated averages participate in ranking
+  const rankedStudents = completeAverages
+    .filter(s => s.average !== null)
+    .sort((a, b) => b.average - a.average);
+
   let rank = 1;
-  for (let i = 0; i < completeAverages.length; i++) {
-    if (i > 0 && completeAverages[i].average < completeAverages[i - 1].average) rank = i + 1;
-    completeAverages[i].rank = rank;
+
+  for (let i = 0; i < rankedStudents.length; i++) {
+    if (
+      i > 0 &&
+      Math.abs(rankedStudents[i].average - rankedStudents[i - 1].average) > 0.000001
+    ) {
+      rank = i + 1;
+    }
+
+    rankedStudents[i].rank = rank;
   }
 
-  const currentStudentObj = completeAverages.find(s => String(s.studentId) === String(studentId));
+  const currentStudentObj = rankedStudents.find(
+    s => String(s.studentId) === String(studentId)
+  );
+
   const studentRank = currentStudentObj ? currentStudentObj.rank : 0;
-  const classAverage = completeAverages.reduce((sum, s) => sum + s.average, 0) / completeAverages.length;
-  const highestAverage = Math.max(...completeAverages.map(s => s.average));
-  const lowestAverage = Math.min(...completeAverages.map(s => s.average));
-  const studentsInClass = completeAverages.length;
+
+  const classAverage = rankedStudents.length > 0
+    ? rankedStudents.reduce((sum, s) => sum + s.average, 0) / rankedStudents.length
+    : 0;
+
+  const highestAverage = rankedStudents.length > 0
+    ? rankedStudents[0].average
+    : 0;
+
+  const lowestAverage = rankedStudents.length > 0
+    ? rankedStudents[rankedStudents.length - 1].average
+    : 0;
+
+  const studentsInClass = allStudents.length;
 
   // ─── ANNUAL RANKING ───
   let annualRank = null;
@@ -218,26 +256,53 @@ const buildReportData = async (studentId, className, term, schoolId) => {
   let highestAnnualAverage = null;
 
   try {
-    const annualRaw = await ReportCardModel.getAnnualClassAverages(className, schoolId);
-    const annualMap = {};
-    annualRaw.forEach(s => { annualMap[s.studentId] = typeof s.annualAvg === 'number' ? s.annualAvg : 0; });
+    const annualRaw = await ReportCardModel.getAnnualClassAverages(
+      className,
+      schoolId
+    );
 
-    const completeAnnual = allStudents.map(s => ({
-      studentId: s.id,
-      annualAvg: annualMap[s.id] ?? 0,
-    }));
-    completeAnnual.sort((a, b) => b.annualAvg - a.annualAvg);
+    const annualMap = {};
+    annualRaw.forEach(s => {
+      const value = Number(s.annualAvg);
+      annualMap[String(s.studentId)] =
+        s.annualAvg !== null && Number.isFinite(value) ? value : null;
+    });
+
+    const completeAnnual = allStudents
+      .map(s => ({
+        studentId: s.id,
+        annualAvg: annualMap[String(s.id)] ?? null
+      }))
+      .filter(s => s.annualAvg !== null)
+      .sort((a, b) => b.annualAvg - a.annualAvg);
 
     let aRank = 1;
+
     for (let i = 0; i < completeAnnual.length; i++) {
-      if (i > 0 && completeAnnual[i].annualAvg < completeAnnual[i - 1].annualAvg) aRank = i + 1;
+      if (
+        i > 0 &&
+        Math.abs(completeAnnual[i].annualAvg - completeAnnual[i - 1].annualAvg) > 0.000001
+      ) {
+        aRank = i + 1;
+      }
+
       completeAnnual[i].rank = aRank;
     }
 
-    const currentAnnual = completeAnnual.find(s => String(s.studentId) === String(studentId));
+    const currentAnnual = completeAnnual.find(
+      s => String(s.studentId) === String(studentId)
+    );
+
     annualRank = currentAnnual ? currentAnnual.rank : null;
-    annualClassAverage = completeAnnual.reduce((sum, s) => sum + s.annualAvg, 0) / completeAnnual.length;
-    highestAnnualAverage = Math.max(...completeAnnual.map(s => s.annualAvg));
+
+    annualClassAverage = completeAnnual.length > 0
+      ? completeAnnual.reduce((sum, s) => sum + s.annualAvg, 0) / completeAnnual.length
+      : null;
+
+    highestAnnualAverage = completeAnnual.length > 0
+      ? completeAnnual[0].annualAvg
+      : null;
+
   } catch (err) {
     console.warn('Could not compute annual ranking:', err.message);
   }

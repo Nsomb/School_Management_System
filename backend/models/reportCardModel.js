@@ -287,19 +287,62 @@ const ReportCardModel = {
   // ═══════════════════════════════════════════════════════════════════
   getClassAverages: async (className, evaluationTypes, schoolId) => {
     const [eval1, eval2] = evaluationTypes;
+
     const { rows } = await db.tenantQuery(
-      `SELECT st.id AS student_id,
-              COALESCE(AVG(COALESCE(m1.score, 0) + COALESCE(m2.score, 0)) / 2.0, 0) AS average
-       FROM students st
-       JOIN classes c ON c.id = st.class_id
-       LEFT JOIN marks m1 ON m1.student_id = st.id AND m1.evaluation_type = $2
-       LEFT JOIN marks m2 ON m2.student_id = st.id AND m2.evaluation_type = $3
-       WHERE c.class_name = $1 AND st.school_id = $4
-       GROUP BY st.id`,
+      `WITH subject_averages AS (
+         SELECT
+           st.id AS student_id,
+           s.id AS subject_id,
+           s.coefficient,
+           CASE
+             WHEN COALESCE(m1.is_exempt, false) = true
+              AND COALESCE(m2.is_exempt, false) = true
+             THEN NULL
+             ELSE (
+               COALESCE(m1.score, 0) +
+               COALESCE(m2.score, 0)
+             )::numeric /
+             NULLIF(
+               (CASE WHEN m1.score IS NOT NULL THEN 1 ELSE 0 END) +
+               (CASE WHEN m2.score IS NOT NULL THEN 1 ELSE 0 END),
+               0
+             )
+           END AS subject_average
+         FROM students st
+         JOIN classes c ON c.id = st.class_id
+         JOIN subject_classes sc
+           ON sc.class_name = c.class_name
+          AND sc.school_id = st.school_id
+         JOIN subjects s
+           ON s.id = sc.subject_id
+         LEFT JOIN marks m1
+           ON m1.student_id = st.id
+          AND m1.subject_id = s.id
+          AND m1.evaluation_type = $2
+          AND m1.school_id = st.school_id
+         LEFT JOIN marks m2
+           ON m2.student_id = st.id
+          AND m2.subject_id = s.id
+          AND m2.evaluation_type = $3
+          AND m2.school_id = st.school_id
+         WHERE c.class_name = $1
+           AND st.school_id = $4
+       )
+       SELECT
+         student_id,
+         SUM(subject_average * coefficient) /
+         NULLIF(SUM(coefficient), 0) AS average
+       FROM subject_averages
+       WHERE subject_average IS NOT NULL
+       GROUP BY student_id`,
       [className, eval1, eval2, schoolId],
       schoolId
     );
-    return rows.map((r) => ({ studentId: r.student_id, average: parseFloat(r.average) }));
+
+    return rows.map((r) => ({
+      studentId: r.student_id,
+      average: r.average === null ? null : Number(r.average),
+    }));
   },
 
   // ═══════════════════════════════════════════════════════════════════
@@ -339,45 +382,126 @@ const ReportCardModel = {
   // ═══════════════════════════════════════════════════════════════════
   getAnnualClassAverages: async (className, schoolId) => {
     const { rows } = await db.tenantQuery(
-      `SELECT st.id AS student_id, s.id AS subject_id, s.coefficient,
-              m1.score AS eval1, m2.score AS eval2, m3.score AS eval3,
-              m4.score AS eval4, m5.score AS eval5, m6.score AS eval6
-       FROM students st
-       JOIN classes c ON c.id = st.class_id
-       JOIN subject_classes sc ON sc.class_name = c.class_name
-       JOIN subjects s ON s.id = sc.subject_id
-       LEFT JOIN marks m1 ON m1.student_id = st.id AND m1.subject_id = s.id AND m1.evaluation_type = '1st Evaluation'
-       LEFT JOIN marks m2 ON m2.student_id = st.id AND m2.subject_id = s.id AND m2.evaluation_type = '2nd Evaluation'
-       LEFT JOIN marks m3 ON m3.student_id = st.id AND m3.subject_id = s.id AND m3.evaluation_type = '3rd Evaluation'
-       LEFT JOIN marks m4 ON m4.student_id = st.id AND m4.subject_id = s.id AND m4.evaluation_type = '4th Evaluation'
-       LEFT JOIN marks m5 ON m5.student_id = st.id AND m5.subject_id = s.id AND m5.evaluation_type = '5th Evaluation'
-       LEFT JOIN marks m6 ON m6.student_id = st.id AND m6.subject_id = s.id AND m6.evaluation_type = '6th Evaluation'
-       WHERE c.class_name = $1 AND st.school_id = $2
-       ORDER BY st.id, s.id`,
+      `WITH subject_terms AS (
+         SELECT
+           st.id AS student_id,
+           s.id AS subject_id,
+           s.coefficient,
+
+           CASE
+             WHEN COALESCE(m1.is_exempt, false)
+              AND COALESCE(m2.is_exempt, false)
+             THEN NULL
+             ELSE (
+               COALESCE(m1.score, 0) +
+               COALESCE(m2.score, 0)
+             )::numeric /
+             NULLIF(
+               (CASE WHEN m1.score IS NOT NULL THEN 1 ELSE 0 END) +
+               (CASE WHEN m2.score IS NOT NULL THEN 1 ELSE 0 END),
+               0
+             )
+           END AS term1_avg,
+
+           CASE
+             WHEN COALESCE(m3.is_exempt, false)
+              AND COALESCE(m4.is_exempt, false)
+             THEN NULL
+             ELSE (
+               COALESCE(m3.score, 0) +
+               COALESCE(m4.score, 0)
+             )::numeric /
+             NULLIF(
+               (CASE WHEN m3.score IS NOT NULL THEN 1 ELSE 0 END) +
+               (CASE WHEN m4.score IS NOT NULL THEN 1 ELSE 0 END),
+               0
+             )
+           END AS term2_avg,
+
+           CASE
+             WHEN COALESCE(m5.is_exempt, false)
+              AND COALESCE(m6.is_exempt, false)
+             THEN NULL
+             ELSE (
+               COALESCE(m5.score, 0) +
+               COALESCE(m6.score, 0)
+             )::numeric /
+             NULLIF(
+               (CASE WHEN m5.score IS NOT NULL THEN 1 ELSE 0 END) +
+               (CASE WHEN m6.score IS NOT NULL THEN 1 ELSE 0 END),
+               0
+             )
+           END AS term3_avg
+
+         FROM students st
+         JOIN classes c ON c.id = st.class_id
+         JOIN subject_classes sc
+           ON sc.class_name = c.class_name
+          AND sc.school_id = st.school_id
+         JOIN subjects s ON s.id = sc.subject_id
+
+         LEFT JOIN marks m1
+           ON m1.student_id = st.id AND m1.subject_id = s.id
+          AND m1.evaluation_type = '1st Evaluation'
+          AND m1.school_id = st.school_id
+         LEFT JOIN marks m2
+           ON m2.student_id = st.id AND m2.subject_id = s.id
+          AND m2.evaluation_type = '2nd Evaluation'
+          AND m2.school_id = st.school_id
+
+         LEFT JOIN marks m3
+           ON m3.student_id = st.id AND m3.subject_id = s.id
+          AND m3.evaluation_type = '3rd Evaluation'
+          AND m3.school_id = st.school_id
+         LEFT JOIN marks m4
+           ON m4.student_id = st.id AND m4.subject_id = s.id
+          AND m4.evaluation_type = '4th Evaluation'
+          AND m4.school_id = st.school_id
+
+         LEFT JOIN marks m5
+           ON m5.student_id = st.id AND m5.subject_id = s.id
+          AND m5.evaluation_type = '5th Evaluation'
+          AND m5.school_id = st.school_id
+         LEFT JOIN marks m6
+           ON m6.student_id = st.id AND m6.subject_id = s.id
+          AND m6.evaluation_type = '6th Evaluation'
+          AND m6.school_id = st.school_id
+
+         WHERE c.class_name = $1
+           AND st.school_id = $2
+       ),
+       subject_annual AS (
+         SELECT
+           student_id,
+           subject_id,
+           coefficient,
+           (
+             COALESCE(term1_avg, 0) +
+             COALESCE(term2_avg, 0) +
+             COALESCE(term3_avg, 0)
+           ) /
+           NULLIF(
+             (CASE WHEN term1_avg IS NOT NULL THEN 1 ELSE 0 END) +
+             (CASE WHEN term2_avg IS NOT NULL THEN 1 ELSE 0 END) +
+             (CASE WHEN term3_avg IS NOT NULL THEN 1 ELSE 0 END),
+             0
+           ) AS annual_average
+         FROM subject_terms
+       )
+       SELECT
+         student_id,
+         SUM(annual_average * coefficient) /
+         NULLIF(SUM(coefficient), 0) AS annual_avg
+       FROM subject_annual
+       WHERE annual_average IS NOT NULL
+       GROUP BY student_id`,
       [className, schoolId],
       schoolId
     );
 
-    const studentMap = {};
-    rows.forEach((row) => {
-      if (!studentMap[row.student_id]) {
-        studentMap[row.student_id] = { totalWeightedScore: 0, totalCoefficient: 0 };
-      }
-      const t1 = (row.eval1 !== null && row.eval2 !== null) ? (row.eval1 + row.eval2) / 2 : null;
-      const t2 = (row.eval3 !== null && row.eval4 !== null) ? (row.eval3 + row.eval4) / 2 : null;
-      const t3 = (row.eval5 !== null && row.eval6 !== null) ? (row.eval5 + row.eval6) / 2 : null;
-      const valid = [t1, t2, t3].filter((v) => v !== null);
-      if (valid.length > 0) {
-        const annualAvg = valid.reduce((a, b) => a + b, 0) / valid.length;
-        const coeff = parseFloat(row.coefficient);
-        studentMap[row.student_id].totalWeightedScore += annualAvg * coeff;
-        studentMap[row.student_id].totalCoefficient += coeff;
-      }
-    });
-
-    return Object.entries(studentMap).map(([id, d]) => ({
-      studentId: parseInt(id),
-      annualAvg: d.totalCoefficient > 0 ? d.totalWeightedScore / d.totalCoefficient : 0,
+    return rows.map((r) => ({
+      studentId: r.student_id,
+      annualAvg: r.annual_avg === null ? null : Number(r.annual_avg),
     }));
   },
 };
